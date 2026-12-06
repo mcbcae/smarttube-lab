@@ -3,6 +3,7 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.playback;
 import android.media.session.PlaybackState;
 import android.os.Build.VERSION;
 import android.os.Bundle;
+import android.os.Handler;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
@@ -46,8 +47,10 @@ import com.google.android.exoplayer2.trackselection.AdaptiveTrackSelection;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
 import com.google.android.exoplayer2.util.Util;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaLyric;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
+import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerUI;
@@ -59,6 +62,9 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.controller.ExoPlayerContr
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.DebugInfoManager;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.ExoPlayerInitializer;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.SubtitleManager;
+import com.liskovsoft.smartyoutubetv2.common.lyrics.LyricsRenderer;
+import com.liskovsoft.smartyoutubetv2.common.lyrics.LyricsPolicy;
+import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.renderer.CustomOverridesRenderersFactory;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.selector.RestoreTrackSelector;
@@ -93,12 +99,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import io.reactivex.disposables.Disposable;
+
 /**
  * Plays selected video, loads playlist and related videos, and delegates playback to
  * {@link VideoPlayerGlue}.
  */
 public class PlaybackFragment extends SeekModePlaybackFragment implements PlaybackView {
     private static final String TAG = PlaybackFragment.class.getSimpleName();
+    private static final String LYRICS_TAG = "LyricsFlow";
     private static final String SELECTED_VIDEO_ID = "SelectedVideoId";
     private static final int UPDATE_DELAY_MS = 100;
     private static final int SUGGESTIONS_START_INDEX = 1;
@@ -113,6 +122,14 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     private ExoPlayerController mExoPlayerController;
     private ExoPlayerInitializer mPlayerInitializer;
     private SubtitleManager mSubtitleManager;
+    private SubtitleManager mLyricsSubtitleManager;
+    private LyricsRenderer mLyricsRenderer;
+    private Handler mLyricsHandler;
+    private Runnable mLyricsUpdateRunnable;
+    private Disposable mLyricsFetchAction;
+    private boolean mLyricsEnabled;
+    private boolean mCurrentVideoHasSubtitles;
+    private String mLyricsSourceVideoId;
     private DebugInfoManager mDebugInfoManager;
     private UriBackgroundManager mBackgroundManager;
     private RowsSupportFragment mRowsSupportFragment;
@@ -144,6 +161,18 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         mPlaybackPresenter.setView(this);
         mExoPlayerController = new ExoPlayerController(getContext(), mPlaybackPresenter);
 
+        mLyricsHandler = new Handler();
+        mLyricsEnabled = getPlayerData().isLyricsEnabled();
+        mLyricsUpdateRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (mLyricsRenderer != null && mExoPlayerController != null) {
+                    mLyricsRenderer.onPositionChanged(mExoPlayerController.getPositionMs());
+                }
+                mLyricsHandler.postDelayed(this, 200);
+            }
+        };
+
         // Fix open previous video
         if (mPlaybackPresenter.getVideo() != null) {
             mSelectedVideoId = null;
@@ -167,6 +196,14 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         View root = super.onCreateView(inflater, container, savedInstanceState);
+
+        if (mLyricsRenderer == null && root != null) {
+            com.google.android.exoplayer2.ui.SubtitleView lyricsView = root.findViewById(R.id.lyrics_view);
+            if (lyricsView != null) {
+                mLyricsRenderer = new LyricsRenderer(lyricsView);
+                mLyricsSubtitleManager = new SubtitleManager(lyricsView);
+            }
+        }
 
         // We should use internal progress manager because it's used in many places like Exo engine etc.
         // ProgressBar.setRootView already called at this moment.
@@ -518,6 +555,7 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
             if (mPlayer.getTextComponent() != null) {
                 mPlayer.getTextComponent().addTextOutput(mSubtitleManager);
             }
+
         }
     }
 
@@ -529,6 +567,114 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         if (mDebugInfoManager == null) {
             mDebugInfoManager = new DebugInfoManager(getView().findViewById(R.id.debug_view_group), mPlayer, mPlayerInitializer);
         }
+    }
+
+    private void fetchLyrics() {
+        if (mLyricsRenderer == null || mLyricsSourceVideoId == null) {
+            return;
+        }
+
+        if (!LyricsPolicy.shouldFetch(mLyricsEnabled, mCurrentVideoHasSubtitles)) {
+            Log.d(LYRICS_TAG, "video=%s decision=%s", mLyricsSourceVideoId,
+                    mLyricsEnabled ? "skip_captions" : "skip_disabled");
+            return;
+        }
+
+        disposeLyricsFetch();
+        mLyricsRenderer.clear();
+
+        final String videoId = mLyricsSourceVideoId;
+        Log.d(LYRICS_TAG, "video=%s decision=fetch next=1", videoId);
+        mLyricsFetchAction = YouTubeServiceManager.instance()
+                .getMediaItemService()
+                .getLyricsObserve(videoId)
+                .subscribe(
+                        lines -> finishLyricsFetch(videoId, lines),
+                        e -> {
+                            mLyricsFetchAction = null;
+                            Log.e(LYRICS_TAG, "video=%s result=error message=%s", videoId, e.getMessage());
+                        });
+    }
+
+    private void finishLyricsFetch(String videoId, List<MediaLyric> lines) {
+        if (!LyricsPolicy.acceptsResult(mLyricsEnabled, videoId, mLyricsSourceVideoId)) {
+            Log.d(LYRICS_TAG, "video=%s result=discarded current=%s enabled=%s",
+                    videoId, mLyricsSourceVideoId, mLyricsEnabled);
+            return;
+        }
+
+        mLyricsFetchAction = null;
+
+        if (lines.isEmpty()) {
+            Log.d(LYRICS_TAG, "video=%s result=no_lyrics", videoId);
+            return;
+        }
+
+        Log.d(LYRICS_TAG, "video=%s result=shown lines=%s", videoId, lines.size());
+        mLyricsRenderer.setLyrics(lines);
+        startLyricsUpdates();
+    }
+
+    private void disposeLyricsFetch() {
+        if (RxHelper.isAnyActionRunning(mLyricsFetchAction)) {
+            Log.d(LYRICS_TAG, "video=%s result=disposed", mLyricsSourceVideoId);
+        }
+        RxHelper.disposeActions(mLyricsFetchAction);
+        mLyricsFetchAction = null;
+    }
+
+    private void clearLyrics() {
+        disposeLyricsFetch();
+        stopLyricsUpdates();
+        if (mLyricsRenderer != null) {
+            mLyricsRenderer.clear();
+        }
+    }
+
+    @Override
+    public void setLyricsFormatInfo(MediaItemFormatInfo formatInfo) {
+        String videoId = formatInfo != null ? formatInfo.getVideoId() : null;
+        Video current = getVideo();
+
+        if (videoId == null || current == null || !videoId.equals(current.videoId)) {
+            Log.d(LYRICS_TAG, "video=%s result=discarded_format current=%s",
+                    videoId, current != null ? current.videoId : null);
+            return;
+        }
+
+        clearLyrics();
+        mLyricsSourceVideoId = videoId;
+        mCurrentVideoHasSubtitles = formatInfo.getSubtitles() != null && !formatInfo.getSubtitles().isEmpty();
+
+        Log.d(LYRICS_TAG, "video=%s enabled=%s captions=%s",
+                videoId, mLyricsEnabled, mCurrentVideoHasSubtitles);
+        if (formatInfo.isUnplayable()) {
+            Log.d(LYRICS_TAG, "video=%s decision=skip_unplayable", videoId);
+            return;
+        }
+        fetchLyrics();
+    }
+
+    @Override
+    public void setLyricsEnabled(boolean enabled) {
+        mLyricsEnabled = enabled;
+
+        if (!enabled) {
+            Log.d(LYRICS_TAG, "video=%s decision=skip_disabled", mLyricsSourceVideoId);
+            clearLyrics();
+            return;
+        }
+
+        fetchLyrics();
+    }
+
+    private void startLyricsUpdates() {
+        mLyricsHandler.removeCallbacks(mLyricsUpdateRunnable);
+        mLyricsHandler.post(mLyricsUpdateRunnable);
+    }
+
+    private void stopLyricsUpdates() {
+        mLyricsHandler.removeCallbacks(mLyricsUpdateRunnable);
     }
 
     private void initializeGlobalClock() {
@@ -636,12 +782,21 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
 
             MediaMetadataCompat.Builder metadataBuilder = new MediaMetadataCompat.Builder();
 
-            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, getVideo().videoId);
-            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_TITLE, getVideo().getTitleFull());
-            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, getVideo().getTitleFull());
-            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_ARTIST, getVideo().getAuthor());
-            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, Helpers.toString(getVideo().getSecondTitleFull()));
-            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, getVideo().getCardImageUrl());
+            Video video = getVideo();
+            String title = video.getTitleFull();
+            if ("OK".equals(title)) {
+                title = video.getTitle();
+            }
+            String artwork = video.getCardImageUrl();
+            if (artwork == null && video.videoId != null) {
+                artwork = "https://i.ytimg.com/vi/" + video.videoId + "/hqdefault.jpg";
+            }
+            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, video.videoId);
+            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_TITLE, title);
+            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, title);
+            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_ARTIST, video.getAuthor());
+            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, Helpers.toString(video.getSecondTitleFull()));
+            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, artwork);
             metadataBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, getDurationMs());
 
             return metadataBuilder.build();
@@ -836,6 +991,12 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
 
     @Override
     public void setVideo(Video video) {
+        Video previous = getVideo();
+        if (previous != null && video != null && !Helpers.equals(previous.videoId, video.videoId)) {
+            clearLyrics();
+            mLyricsSourceVideoId = null;
+        }
+
         mExoPlayerController.setVideo(video);
 
         if (mPlayerGlue != null && video != null) {
@@ -843,6 +1004,9 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
             mPlayerGlue.setTitle(video.getTitleFull() != null ? video.getTitleFull() : "...");
             mPlayerGlue.setSubtitle(video.getSecondTitleFull() != null ? createSubtitle(video) : "...");
             mPlayerGlue.setVideo(video);
+        }
+        if (mMediaSessionConnector != null) {
+            mMediaSessionConnector.invalidateMediaSessionMetadata();
         }
     }
 
@@ -1167,6 +1331,10 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         super.onDestroy();
 
         Log.d(TAG, "Destroying PlaybackFragment...");
+
+        clearLyrics();
+        mLyricsRenderer = null;
+        mLyricsSubtitleManager = null;
 
         // Fix situations when engine didn't properly destroyed.
         // E.g. after closing dialogs.

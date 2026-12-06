@@ -234,6 +234,13 @@ public class PlayerUIController extends BasePlayerController {
         }));
 
         settingsPresenter.appendSingleSwitch(AppDialogUtil.createSubtitleChannelOption(getContext()));
+        settingsPresenter.appendSingleSwitch(UiOptionItem.from(
+                getContext().getString(R.string.action_lyrics),
+                option -> {
+                    getPlayerData().setLyricsEnabled(option.isSelected());
+                    getPlayer().setLyricsEnabled(option.isSelected());
+                },
+                getPlayerData().isLyricsEnabled()));
 
         OptionCategory stylesCategory = AppDialogUtil.createSubtitleStylesCategory(getContext());
         settingsPresenter.appendRadioCategory(stylesCategory.title, stylesCategory.options);

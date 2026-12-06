@@ -1,0 +1,245 @@
+diff --git a/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/MediaItemService.java b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/MediaItemService.java
+index be26635..47bda8b 100644
+--- a/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/MediaItemService.java
++++ b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/MediaItemService.java
+@@ -8,6 +8,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
+ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
+ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
+ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemStoryboard;
++import com.liskovsoft.mediaserviceinterfaces.data.MediaLyric;
+ import com.liskovsoft.mediaserviceinterfaces.data.SponsorSegment;
+ import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo;
+ import io.reactivex.Observable;
+@@ -93,4 +94,5 @@ public interface MediaItemService {
+     Observable<DeArrowData> getDeArrowDataObserve(List<String> videoIds);
+     Observable<DislikeData> getDislikeDataObserve(String videoId);
+     Observable<String> getUnlocalizedTitleObserve(String videoId);
++    Observable<List<MediaLyric>> getLyricsObserve(String videoId);
+ }
+diff --git a/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/data/MediaLyric.java b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/data/MediaLyric.java
+new file mode 100644
+index 0000000..28422fd
+--- /dev/null
++++ b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/data/MediaLyric.java
+@@ -0,0 +1,7 @@
++package com.liskovsoft.mediaserviceinterfaces.data;
++
++public interface MediaLyric {
++    String getText();
++    long getStartTimeMs();
++    long getEndTimeMs();
++}
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/lyrics/LyricLine.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/lyrics/LyricLine.kt
+new file mode 100644
+index 0000000..8334cf7
+--- /dev/null
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/lyrics/LyricLine.kt
+@@ -0,0 +1,13 @@
++package com.liskovsoft.youtubeapi.lyrics
++
++import com.liskovsoft.mediaserviceinterfaces.data.MediaLyric
++
++data class LyricLine(
++    private val text: String,
++    private val startTimeMs: Long,
++    private val endTimeMs: Long
++) : MediaLyric {
++    override fun getText() = text
++    override fun getStartTimeMs() = startTimeMs
++    override fun getEndTimeMs() = endTimeMs
++}
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/lyrics/LyricsService.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/lyrics/LyricsService.kt
+new file mode 100644
+index 0000000..b10d6f2
+--- /dev/null
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/lyrics/LyricsService.kt
+@@ -0,0 +1,100 @@
++package com.liskovsoft.youtubeapi.lyrics
++
++import com.google.gson.JsonElement
++import com.google.gson.JsonObject
++import com.google.gson.JsonParser
++import com.liskovsoft.mediaserviceinterfaces.data.MediaLyric
++import com.liskovsoft.sharedutils.mylogger.Log
++import com.liskovsoft.youtubeapi.innertube.utils.traverseObj
++import java.net.HttpURLConnection
++import java.net.URL
++
++object LyricsService {
++    private const val TAG = "LyricsService"
++
++    fun fetchLyrics(videoId: String): List<MediaLyric> {
++        return try {
++            val query = JsonObject().apply {
++                addProperty("videoId", videoId)
++                addProperty("playlistId", "RDAMVM$videoId")
++            }
++            val browseId = findLyricsBrowseId(request("next", "WEB_REMIX", "1.20260707.12.00", query))
++                ?: return emptyList()
++            val browse = JsonObject().apply { addProperty("browseId", browseId) }
++            val lines = parseTimedLyrics(request("browse", "ANDROID_MUSIC", "7.21.50", browse))
++            Log.d(TAG, "Parsed ${lines.size} lyric lines for $videoId")
++            lines
++        } catch (error: Exception) {
++            Log.d(TAG, "Lyrics lookup failed for $videoId: ${error.message}")
++            emptyList()
++        }
++    }
++
++    private fun request(operation: String, clientName: String, version: String, query: JsonObject): JsonElement {
++        val client = JsonObject().apply {
++            addProperty("clientName", clientName)
++            addProperty("clientVersion", version)
++        }
++        query.add("context", JsonObject().apply { add("client", client) })
++        val connection = URL("https://music.youtube.com/youtubei/v1/$operation").openConnection() as HttpURLConnection
++        try {
++            connection.connectTimeout = 5000
++            connection.readTimeout = 5000
++            connection.requestMethod = "POST"
++            connection.setRequestProperty("Content-Type", "application/json")
++            connection.setRequestProperty("Origin", "https://music.youtube.com")
++            connection.doOutput = true
++            connection.outputStream.use { it.write(query.toString().toByteArray(Charsets.UTF_8)) }
++            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { JsonParser().parse(it) }
++        } finally {
++            connection.disconnect()
++        }
++    }
++
++    internal fun findLyricsBrowseId(element: JsonElement): String? {
++        if (element.isJsonObject) {
++            val obj = element.asJsonObject
++            if (obj.has("lyrics") && obj.get("lyrics")?.isJsonPrimitive == true) {
++                val lyrics = obj.get("lyrics").asString
++                if (lyrics.startsWith("MPLYt")) return lyrics
++            }
++            if (obj.has("browseId") && obj.get("browseId")?.isJsonPrimitive == true) {
++                val browseId = obj.get("browseId").asString
++                if (browseId.startsWith("MPLYt")) return browseId
++            }
++            for ((_, value) in obj.entrySet()) {
++                val found = findLyricsBrowseId(value)
++                if (found != null) return found
++            }
++        } else if (element.isJsonArray) {
++            for (item in element.asJsonArray) {
++                val found = findLyricsBrowseId(item)
++                if (found != null) return found
++            }
++        }
++        return null
++    }
++
++    internal fun parseTimedLyrics(root: JsonElement): List<LyricLine> {
++        val lyricsData = traverseObj(root, "...", "timedLyricsData")
++            ?.takeIf { it.isJsonArray } ?: return emptyList()
++        val lines = mutableListOf<LyricLine>()
++        for (item in lyricsData.asJsonArray) {
++            if (!item.isJsonObject) continue
++            val obj = item.asJsonObject
++            val textValue = obj.get("lyricLine")
++            val cueValue = obj.get("cueRange")
++            if (textValue?.isJsonPrimitive != true || cueValue?.isJsonObject != true) continue
++            val text = textValue.asString
++            val cueRange = cueValue.asJsonObject
++            val startValue = cueRange.get("startTimeMilliseconds")
++            val endValue = cueRange.get("endTimeMilliseconds")
++            if (startValue?.isJsonPrimitive != true || endValue?.isJsonPrimitive != true) continue
++            val startMs = startValue.asString.toLongOrNull() ?: continue
++            val endMs = endValue.asString.toLongOrNull() ?: continue
++            if (startMs < 0 || endMs <= startMs) continue
++            lines.add(LyricLine(text, startMs, endMs))
++        }
++        return lines
++    }
++}
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeMediaItemService.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeMediaItemService.java
+index 69c0a61..924fe39 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeMediaItemService.java
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeMediaItemService.java
+@@ -12,6 +12,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
+ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
+ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
+ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemStoryboard;
++import com.liskovsoft.mediaserviceinterfaces.data.MediaLyric;
+ import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo;
+ import com.liskovsoft.mediaserviceinterfaces.data.SponsorSegment;
+ import com.liskovsoft.sharedutils.helpers.Helpers;
+@@ -24,6 +25,7 @@ import com.liskovsoft.youtubeapi.block.data.SegmentList;
+ import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.BaseMediaItem;
+ import com.liskovsoft.youtubeapi.dearrow.DeArrowService;
+ import com.liskovsoft.youtubeapi.feedback.FeedbackService;
++import com.liskovsoft.youtubeapi.lyrics.LyricsService;
+ import com.liskovsoft.youtubeapi.next.v2.WatchNextService;
+ import com.liskovsoft.youtubeapi.next.v2.WatchNextServiceWrapper;
+ import com.liskovsoft.youtubeapi.panel.PanelService;
+@@ -45,6 +47,11 @@ public class YouTubeMediaItemService implements MediaItemService {
+     private static final String TAG = YouTubeMediaItemService.class.getSimpleName();
+     private static YouTubeMediaItemService sInstance;
+ 
++    @Override
++    public Observable<List<MediaLyric>> getLyricsObserve(String videoId) {
++        return RxHelper.fromCallable(() -> LyricsService.INSTANCE.fetchLyrics(videoId));
++    }
++
+     private YouTubeMediaItemService() {
+     }
+ 
+diff --git a/youtubeapi/src/test/java/com/liskovsoft/youtubeapi/lyrics/LyricsServiceTest.kt b/youtubeapi/src/test/java/com/liskovsoft/youtubeapi/lyrics/LyricsServiceTest.kt
+new file mode 100644
+index 0000000..a9ffd31
+--- /dev/null
++++ b/youtubeapi/src/test/java/com/liskovsoft/youtubeapi/lyrics/LyricsServiceTest.kt
+@@ -0,0 +1,51 @@
++package com.liskovsoft.youtubeapi.lyrics
++
++import com.google.gson.JsonParser
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class LyricsServiceTest {
++    private val parser = JsonParser()
++
++    @Test
++    fun findsNestedBrowseIdAndRejectsMissingId() {
++        val found = parser.parse("""{"tabs":[{"lyrics":"MPLYt_valid"}]}""")
++        val missing = parser.parse("""{"tabs":[{"browseId":"not_lyrics"}]}""")
++
++        assertEquals("MPLYt_valid", LyricsService.findLyricsBrowseId(found))
++        assertNull(LyricsService.findLyricsBrowseId(missing))
++    }
++
++    @Test
++    fun parsesValidTimedLinesAndSkipsMalformedEntries() {
++        val response = parser.parse(
++            """{"timedLyricsData":[
++                {"lyricLine":"first","cueRange":{"startTimeMilliseconds":"100","endTimeMilliseconds":"200"}},
++                {"lyricLine":{"bad":true},"cueRange":{}},
++                {"lyricLine":"missing cue"},
++                {"lyricLine":"negative","cueRange":{"startTimeMilliseconds":"-1","endTimeMilliseconds":"20"}},
++                {"lyricLine":"reversed","cueRange":{"startTimeMilliseconds":"300","endTimeMilliseconds":"200"}}
++            ]}"""
++        )
++
++        val lines = LyricsService.parseTimedLyrics(response)
++
++        assertEquals(listOf(LyricLine("first", 100, 200)), lines)
++    }
++
++    @Test
++    fun returnsEmptyWhenTimedLyricsAreAbsent() {
++        assertTrue(LyricsService.parseTimedLyrics(parser.parse("""{"contents":[]}""")).isEmpty())
++    }
++
++    @Test
++    fun rejectsPlainLyricsWithoutTiming() {
++        val response = parser.parse(
++            """{"timedLyricsData":[{"lyricLine":"plain line"}]}"""
++        )
++
++        assertTrue(LyricsService.parseTimedLyrics(response).isEmpty())
++    }
++}

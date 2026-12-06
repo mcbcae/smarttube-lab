@@ -606,9 +606,9 @@ public class VideoStateController extends BasePlayerController {
 
         Video item = getVideo();
 
-        if (item.pendingPosMs > 0) {
+        if (item.pendingPosMs > 0 || (item.labSingle && item.pendingPosMs == 0)) {
             getPlayer().setPositionMs(item.pendingPosMs);
-            item.pendingPosMs = 0;
+            item.pendingPosMs = item.labSingle ? -1 : 0;
         }
     }
 

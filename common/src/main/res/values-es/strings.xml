@@ -302,6 +302,7 @@
     <string name="action_playback_queue">Cola de reproducción</string>
     <string name="action_video_speed">Velocidad de vídeo</string>
     <string name="action_subtitles">Subtítulos</string>
+    <string name="action_lyrics">Letras</string>
     <string name="action_like">Me gusta</string>
     <string name="action_dislike">No me gusta</string>
     <string name="action_play_pause">Reproducir/Pausa</string>

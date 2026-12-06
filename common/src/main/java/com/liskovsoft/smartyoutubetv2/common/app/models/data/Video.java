@@ -89,6 +89,7 @@ public final class Video {
     public boolean fromCrashRestorer;
     public boolean isPending;
     public boolean finishOnEnded;
+    public boolean labSingle;
     public boolean incognito;
     public String likeCount;
     public String dislikeCount;

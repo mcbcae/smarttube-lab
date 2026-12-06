@@ -31,6 +31,15 @@
         android:paddingLeft="150sp"
         android:paddingRight="150sp"/>
 
+    <!-- Lyrics overlay - same positioning as subtitles -->
+    <com.google.android.exoplayer2.ui.SubtitleView
+        android:id="@+id/lyrics_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:paddingLeft="150sp"
+        android:paddingRight="150sp"
+        android:visibility="gone"/>
+
     <LinearLayout
         android:id="@+id/live_chat_wrapper"
         android:layout_width="300sp"

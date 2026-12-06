@@ -122,13 +122,18 @@ public class VideoLoaderController extends BasePlayerController {
 
     @Override
     public boolean onPreviousClicked() {
-        loadPrevious();
+        if (getVideo() == null || !getVideo().labSingle) {
+            loadPrevious();
+        }
 
         return true;
     }
 
     @Override
     public boolean onNextClicked() {
+        if (getVideo() != null && getVideo().labSingle) {
+            return true;
+        }
         if (getGeneralData().isChildModeEnabled()) {
             onPlayEnd();
         } else {
@@ -171,6 +176,10 @@ public class VideoLoaderController extends BasePlayerController {
     @Override
     public void onPlayEnd() {
         if (getPlayer() == null) {
+            return;
+        }
+
+        if (getVideo() != null && getVideo().labSingle) {
             return;
         }
 
@@ -276,6 +285,7 @@ public class VideoLoaderController extends BasePlayerController {
         String bgImageUrl = null;
 
         getVideo().sync(formatInfo);
+        player.setLyricsFormatInfo(formatInfo);
 
         // Fix stretched video for a couple milliseconds (before the onVideoSizeChanged gets called)
         applyAspectRatio(formatInfo);
