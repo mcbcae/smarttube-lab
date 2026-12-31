@@ -57,8 +57,8 @@ android {
         applicationId "app.smarttube"
         minSdkVersion project.properties.minSdkVersion
         targetSdkVersion project.properties.targetSdkVersion
-        versionCode 2479
-        versionName "32.89"
+        versionCode 2497
+        versionName "33.07"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "long", "TIMESTAMP", System.currentTimeMillis() + "L"
 
@@ -162,8 +162,8 @@ android {
             matchingFallbacks = ["stbeta"]
             applicationId "io.github.mcbcae.smarttubelab"
             targetSdkVersion project.properties.compileSdkVersion
-            versionCode = (project.findProperty("labVersionCode") ?: "100001").toInteger()
-            versionName = project.findProperty("labVersionName") ?: "32.89-lab.1"
+            versionCode = (project.findProperty("labVersionCode") ?: "100002").toInteger()
+            versionName = project.findProperty("labVersionName") ?: "33.07-lab.1"
         }
         stbeta {
             applicationId "org.smarttube.beta"

@@ -27,11 +27,11 @@ tag, name, code and changelog.
 ```json
 {
   "package": {
-    "downloadUrl": "https://github.com/mcbcae/smarttube-lab/releases/download/v32.89-lab.1/SmartTube-Lab.apk"
+    "downloadUrl": "https://github.com/mcbcae/smarttube-lab/releases/download/v33.07-lab.1/SmartTube-Lab.apk"
   },
-  "32.89-lab.1": {
-    "versionCode": 100001,
-    "changelog": ["Initial SmartTube Lab release with remote playback and lyrics"]
+  "33.07-lab.1": {
+    "versionCode": 100002,
+    "changelog": ["SmartTube 33.07 stable with remote playback and lyrics"]
   }
 }
 ```

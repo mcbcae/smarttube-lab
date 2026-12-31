@@ -16,7 +16,7 @@ apksigner="${LAB_APKSIGNER:-$ANDROID_HOME/build-tools/36.0.0/apksigner}"
 work=$(mktemp -d "${TMPDIR:-/tmp}/smarttube-lab-release.XXXXXX")
 
 ./gradlew :smarttubetv:assembleStlabRelease \
-    -PlabVersionCode="${LAB_RELEASE_CODE:-100001}" -PlabVersionName="${LAB_RELEASE_NAME:-32.89-lab.1}"
+    -PlabVersionCode="${LAB_RELEASE_CODE:-100002}" -PlabVersionName="${LAB_RELEASE_NAME:-33.07-lab.1}"
 apk_dir="$root/smarttubetv/build/outputs/apk/stlab/release"
 apk=$(python3 - "$apk_dir/output-metadata.json" <<'PY'
 import json
